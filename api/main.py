@@ -79,11 +79,9 @@ def get_all_items(force_refresh=False):
     ]
 
     all_items = []
-    # הורדה ופירוק של עד 10 קבצים במקביל
-    if csv_paths:
-        with ThreadPoolExecutor(max_workers=10) as executor:
-            for file_items in executor.map(download_and_parse_csv, csv_paths):
-                all_items.extend(file_items)
+    for path in data_paths:
+        all_items.extend(download_and_parse_file(path))
+
 
     CACHE['items'] = all_items
     CACHE['timestamp'] = now
