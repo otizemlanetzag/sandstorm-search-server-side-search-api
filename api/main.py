@@ -2,86 +2,52 @@ from http.server import BaseHTTPRequestHandler
 import urllib.parse
 import urllib.request
 import csv
-import gzip
 import io
 import json
 import os
-import sys
 
-try:
-    csv.field_size_limit(sys.maxsize)
-except OverflowError:
-    csv.field_size_limit(2147483647)
-
-# מפתח ה-API ממשתני הסביבה של Vercel
+# מפתח ה-API הפרטי ממשתני הסביבה של Vercel
 API_SECRET_KEY = os.environ.get('API_SECRET_KEY', '')
 
-# מזהה המאגר בלבד (ללא https://huggingface.co)
+# מזהה המאגר שלך ב-Hugging Face
 HF_DATASET_ID = 'infinity-non-comercial/sandstormsearchdatabase'
 
-def get_dataset_files():
-    meta_url = f'https://huggingface.co{HF_DATASET_ID}'
-    req = urllib.request.Request(meta_url)
-    req.add_header('User-Agent', 'Vercel-HF-Search-API')
-    with urllib.request.urlopen(req, timeout=15) as response:
-        metadata = json.loads(response.read().decode('utf-8'))
-
-    return [
-        item['rfilename'] for item in metadata.get('siblings', [])
-        if isinstance(item.get('rfilename'), str)
-        and item['rfilename'].lower().endswith(('.csv', '.csv.gz'))
-    ]
-
-def search_data(query):
+def search_huggingface_server(query, limit=100):
     headers = ['site_name', 'site_url', 'crawled_at', 'title', 'text', 'links', 'status']
-    query_lower = str(query).strip().lower()
+    clean_query = str(query).strip()
 
     output = io.StringIO()
     writer = csv.writer(output)
     writer.writerow(headers)
 
-    if not query_lower:
+    if not clean_query:
         return 0, output.getvalue()
 
-    data_paths = get_dataset_files()
-    count = 0
+    # בניית שאילתה ל-Search Endpoint הרשמי של Hugging Face Datasets Server
+    params = urllib.parse.urlencode({
+        'dataset': HF_DATASET_ID,
+        'config': 'default',
+        'split': 'train',
+        'query': clean_query,
+        'offset': 0,
+        'length': min(int(limit), 100)  # Hugging Face מאפשר עד 100 תוצאות בכל קריאה
+    })
+    search_url = f'https://huggingface.co?{params}'
 
-    for file_path in data_paths:
-        encoded_path = '/'.join(urllib.parse.quote(p) for p in file_path.split('/'))
-        raw_url = f'https://huggingface.co/datasets/{HF_DATASET_ID}/resolve/main/{encoded_path}'
+    req = urllib.request.Request(search_url)
+    req.add_header('User-Agent', 'Sandstorm-Search-API')
 
-        req = urllib.request.Request(raw_url)
-        req.add_header('User-Agent', 'Vercel-HF-Search-API')
+    with urllib.request.urlopen(req, timeout=15) as response:
+        data = json.loads(response.read().decode('utf-8'))
 
-        with urllib.request.urlopen(req, timeout=30) as response:
-            # קריאה בזרימה (Streaming) כדי לא לפוצץ את ה-RAM של Vercel (444MB)
-            stream = gzip.GzipFile(fileobj=response) if file_path.lower().endswith('.gz') else response
-            text_stream = io.TextIOWrapper(stream, encoding='utf-8-sig', errors='replace', newline='')
+    rows = data.get('rows', [])
+    total_matches = data.get('num_rows_total', len(rows))
 
-            reader = csv.reader(text_stream)
-            file_headers = next(reader, None)
-            if not file_headers:
-                continue
+    for item in rows:
+        row_data = item.get('row', {})
+        writer.writerow([row_data.get(col, '') for col in headers])
 
-            clean_headers = [h.strip() for h in file_headers]
-
-            for row in reader:
-                if not any(query_lower in str(cell).lower() for cell in row):
-                    continue
-
-                row_dict = dict(zip(clean_headers, row))
-                searchable = (
-                    f"{row_dict.get('site_name', '')} "
-                    f"{row_dict.get('site_url', '')} "
-                    f"{row_dict.get('title', '')} "
-                    f"{row_dict.get('text', '')}"
-                ).lower()
-
-                if query_lower in searchable:
-                    count += 1
-                    writer.writerow([row_dict.get(col, '') for col in headers])
-
-    return count, output.getvalue()
+    return total_matches, output.getvalue()
 
 class handler(BaseHTTPRequestHandler):
     def send_json(self, status_code, payload):
@@ -107,7 +73,7 @@ class handler(BaseHTTPRequestHandler):
             return
 
         try:
-            total_results, csv_results = search_data(query)
+            total_results, csv_results = search_huggingface_server(query)
             self.send_json(200, {
                 'status': 'success',
                 'query': query,
@@ -115,4 +81,4 @@ class handler(BaseHTTPRequestHandler):
                 'results': csv_results,
             })
         except Exception as e:
-            self.send_json(500, {'error': f'שגיאה במשיכת הנתונים מ-Hugging Face: {str(e)}'})
+            self.send_json(500, {'error': f'שגיאה בחיפוש מול Hugging Face: {str(e)}'})
