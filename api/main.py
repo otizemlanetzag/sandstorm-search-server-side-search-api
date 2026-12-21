@@ -9,7 +9,7 @@ import os
 # מפתח ה-API הפרטי ממשתני הסביבה של Vercel
 API_SECRET_KEY = os.environ.get('API_SECRET_KEY', '')
 
-# מזהה המאגר שלך ב-Hugging Face
+# מזהה המאגר מתוך הכתובת ששלחת
 HF_DATASET_ID = 'infinity-non-comercial/sandstormsearchdatabase'
 
 def search_huggingface_server(query, limit=100):
@@ -23,19 +23,21 @@ def search_huggingface_server(query, limit=100):
     if not clean_query:
         return 0, output.getvalue()
 
-    # בניית שאילתה ל-Search Endpoint הרשמי של Hugging Face Datasets Server
     params = urllib.parse.urlencode({
         'dataset': HF_DATASET_ID,
         'config': 'default',
         'split': 'train',
         'query': clean_query,
         'offset': 0,
-        'length': min(int(limit), 100)  # Hugging Face מאפשר עד 100 תוצאות בכל קריאה
+        'length': min(int(limit), 100)
     })
+    
+    # הכתובת הרשמית של מנוע החיפוש המובנה ב-Hugging Face
     search_url = f'https://huggingface.co?{params}'
 
     req = urllib.request.Request(search_url)
     req.add_header('User-Agent', 'Sandstorm-Search-API')
+    req.add_header('Accept', 'application/json')
 
     with urllib.request.urlopen(req, timeout=15) as response:
         data = json.loads(response.read().decode('utf-8'))
