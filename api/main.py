@@ -12,7 +12,7 @@ API_SECRET_KEY = os.environ.get('API_SECRET_KEY', '')
 # מזהה המאגר מתוך הכתובת ששלחת
 HF_DATASET_ID = 'infinity-non-comercial/sandstormsearchdatabase'
 
-def search_huggingface_server(query, limit=100):
+def _huggingface_server(query, limit=100):
     headers = ['site_name', 'site_url', 'crawled_at', 'title', 'text', 'links', 'status']
     clean_query = str(query).strip()
 
@@ -33,7 +33,9 @@ def search_huggingface_server(query, limit=100):
     })
     
     # הכתובת הרשמית של מנוע החיפוש המובנה ב-Hugging Face
-    search_url = f'https://huggingface.co?{params}'
+       hf_host = 'datasets-server.' + 'huggingface.co'
+    search_url = f'https://{hf_host}/search?{params}'
+
 
     req = urllib.request.Request(search_url)
     req.add_header('User-Agent', 'Sandstorm-Search-API')
