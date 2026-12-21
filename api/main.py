@@ -13,7 +13,7 @@ API_SECRET_KEY = os.environ.get('API_SECRET_KEY', '')
 # מזהה המאגר ב-Hugging Face
 HF_DATASET_ID = 'infinity-non-comercial/sandstormsearchdatabase'
 
-def search_huggingface_server(query, limit=100):
+def search_huggingface_server(query, limit=20):
     headers = ['site_name', 'site_url', 'crawled_at', 'title', 'text', 'links', 'status']
     clean_query = str(query).strip()
 
@@ -30,10 +30,9 @@ def search_huggingface_server(query, limit=100):
         'split': 'train',
         'query': clean_query,
         'offset': 0,
-        'length': min(int(limit), 100)
+        'length': min(int(limit), 50)
     })
 
-    # הרכבת הכתובת המלאה של שרת ה-Datasets של Hugging Face
     hf_host = 'datasets-server.' + 'huggingface.co'
     search_url = f'https://{hf_host}/search?{params}'
 
@@ -42,7 +41,8 @@ def search_huggingface_server(query, limit=100):
     req.add_header('Accept', 'application/json')
 
     try:
-        with urllib.request.urlopen(req, timeout=20) as response:
+        # הגדלת זמן ההמתנה ל-55 שניות (מותאם ל-maxDuration: 60 ב-vercel.json)
+        with urllib.request.urlopen(req, timeout=55) as response:
             raw_body = response.read().decode('utf-8', errors='replace')
             if not raw_body.strip():
                 raise ValueError(f'תשובה ריקה מהכתובת {search_url} (Status: {response.status})')
@@ -74,6 +74,7 @@ class handler(BaseHTTPRequestHandler):
 
         user_key = params.get('key', [''])[0]
         query = params.get('q', [''])[0]
+        limit = params.get('limit', ['20'])[0]
 
         if not API_SECRET_KEY or user_key != API_SECRET_KEY:
             self.send_json(401, {'error': 'גישה נדחתה: מפתח API שגוי או חסר'})
@@ -84,7 +85,7 @@ class handler(BaseHTTPRequestHandler):
             return
 
         try:
-            total_results, csv_results = search_huggingface_server(query)
+            total_results, csv_results = search_huggingface_server(query, limit=limit)
             self.send_json(200, {
                 'status': 'success',
                 'query': query,
