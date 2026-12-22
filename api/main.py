@@ -7,13 +7,10 @@ import io
 import json
 import os
 
-# מפתח ה-API הפרטי ממשתני הסביבה של Vercel
 API_SECRET_KEY = os.environ.get('API_SECRET_KEY', '')
-
-# מזהה המאגר ב-Hugging Face
 HF_DATASET_ID = 'infinity-non-comercial/sandstormsearchdatabase'
 
-def search_huggingface_server(query, limit=20):
+def search_huggingface_server(query, limit=20, offset=0):
     headers = ['site_name', 'site_url', 'crawled_at', 'title', 'text', 'links', 'status']
     clean_query = str(query).strip()
 
@@ -29,8 +26,8 @@ def search_huggingface_server(query, limit=20):
         'config': 'default',
         'split': 'train',
         'query': clean_query,
-        'offset': 0,
-        'length': min(int(limit), 50)
+        'offset': max(0, int(offset)),
+        'length': min(max(1, int(limit)), 100)
     })
 
     hf_host = 'datasets-server.' + 'huggingface.co'
@@ -41,15 +38,14 @@ def search_huggingface_server(query, limit=20):
     req.add_header('Accept', 'application/json')
 
     try:
-        # הגדלת זמן ההמתנה ל-55 שניות (מותאם ל-maxDuration: 60 ב-vercel.json)
         with urllib.request.urlopen(req, timeout=55) as response:
             raw_body = response.read().decode('utf-8', errors='replace')
             if not raw_body.strip():
-                raise ValueError(f'תשובה ריקה מהכתובת {search_url} (Status: {response.status})')
+                raise ValueError(f'Empty response from {search_url}')
             data = json.loads(raw_body)
     except urllib.error.HTTPError as e:
         err_body = e.read().decode('utf-8', errors='replace')
-        raise ValueError(f'HTTP {e.code} מ-Hugging Face: {err_body[:300]}')
+        raise ValueError(f'HTTP {e.code} from Hugging Face: {err_body[:300]}')
 
     rows = data.get('rows', [])
     total_matches = data.get('num_rows_total', len(rows))
@@ -75,17 +71,18 @@ class handler(BaseHTTPRequestHandler):
         user_key = params.get('key', [''])[0]
         query = params.get('q', [''])[0]
         limit = params.get('limit', ['20'])[0]
+        offset = params.get('offset', ['0'])[0]
 
         if not API_SECRET_KEY or user_key != API_SECRET_KEY:
-            self.send_json(401, {'error': 'גישה נדחתה: מפתח API שגוי או חסר'})
+            self.send_json(401, {'error': 'Unauthorized: invalid or missing key'})
             return
 
         if not query.strip():
-            self.send_json(400, {'error': 'חסר פרמטר חיפוש (q)'})
+            self.send_json(400, {'error': 'Missing search query parameter (q)'})
             return
 
         try:
-            total_results, csv_results = search_huggingface_server(query, limit=limit)
+            total_results, csv_results = search_huggingface_server(query, limit=limit, offset=offset)
             self.send_json(200, {
                 'status': 'success',
                 'query': query,
@@ -93,4 +90,4 @@ class handler(BaseHTTPRequestHandler):
                 'results': csv_results,
             })
         except Exception as e:
-            self.send_json(500, {'error': f'שגיאה בחיפוש מול Hugging Face: {str(e)}'})
+            self.send_json(500, {'error': f'Search error: {str(e)}'})
